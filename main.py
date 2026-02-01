@@ -34,8 +34,14 @@ class Config:
     PORT = int(os.getenv("PORT", "8000"))
     HOST = os.getenv("HOST", "0.0.0.0")
     
-    # Telegram
+    # Telegram - основной бот для пользователей
     BOT_TOKEN = os.getenv("BOT_TOKEN", "")
+    TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
+    
+    # Telegram - аналитический бот для администратора
+    ANALYTICS_BOT_TOKEN = os.getenv("ANALYTICS_BOT_TOKEN", "")
+    ANALYTICS_CHAT_ID = os.getenv("ANALYTICS_CHAT_ID", "")
+    
     TELEGRAM_API_URL = "https://api.telegram.org"
     
     # 1Win
@@ -99,9 +105,10 @@ class PostbackResponse(BaseModel):
 class PostbackService:
     """Сервис обработки постбеков от казино."""
     
-    def __init__(self, bot_token: str, postback_secret: str):
+    def __init__(self, bot_token: str, postback_secret: str, analytics_bot_token: str = None):
         self.bot_token = bot_token
         self.postback_secret = postback_secret
+        self.analytics_bot_token = analytics_bot_token
         self.telegram_api_url = "https://api.telegram.org"
         self.processed_events = set()  # Для защиты от дублей
     
@@ -197,6 +204,11 @@ ID игрока: {event.user_id}
 """
         
         await self._send_telegram_message(message)
+        
+        # Отправить аналитику
+        analytics_message = f"🎮 {event.user_id}:register"
+        await self._send_analytics_message(analytics_message)
+        
         logger.info(f"📝 Регистрация: {event.user_id}")
     
     async def _handle_first_deposit(self, event: PostbackEvent) -> None:
@@ -214,6 +226,11 @@ ID игрока: {event.user_id}
 """
         
         await self._send_telegram_message(message)
+        
+        # Отправить аналитику
+        analytics_message = f"💰 {event.user_id}:first_deposit:{event.amount}"
+        await self._send_analytics_message(analytics_message)
+        
         logger.info(f"💰 Первый депозит: {event.user_id} - {event.amount} {event.currency}")
     
     async def _handle_deposit(self, event: PostbackEvent) -> None:
@@ -230,6 +247,11 @@ ID игрока: {event.user_id}
 """
         
         await self._send_telegram_message(message)
+        
+        # Отправить аналитику
+        analytics_message = f"💳 {event.user_id}:deposit:{event.amount}"
+        await self._send_analytics_message(analytics_message)
+        
         logger.info(f"💰 Депозит: {event.user_id} - {event.amount} {event.currency}")
     
     async def _handle_withdrawal(self, event: PostbackEvent) -> None:
@@ -244,6 +266,11 @@ ID игрока: {event.user_id}
 """
         
         await self._send_telegram_message(message)
+        
+        # Отправить аналитику
+        analytics_message = f"🏦 {event.user_id}:withdrawal:{event.amount}"
+        await self._send_analytics_message(analytics_message)
+        
         logger.info(f"🏦 Вывод: {event.user_id} - {event.amount} {event.currency}")
     
     async def _handle_win(self, event: PostbackEvent) -> None:
@@ -266,10 +293,15 @@ ID игрока: {event.user_id}
 """
         
         await self._send_telegram_message(message)
+        
+        # Отправить аналитику
+        analytics_message = f"🏆 {event.user_id}:win:{event.amount}"
+        await self._send_analytics_message(analytics_message)
+        
         logger.info(f"🏆 Выигрыш: {event.user_id} - {event.amount} {event.currency}")
     
     async def _send_telegram_message(self, message: str) -> None:
-        """Отправить сообщение в Telegram."""
+        """Отправить сообщение в Telegram основному боту."""
         
         if not self.bot_token:
             logger.warning("⚠️ BOT_TOKEN не установлен, сообщение не отправлено")
@@ -294,12 +326,45 @@ ID игрока: {event.user_id}
                     }
                 ) as response:
                     if response.status == 200:
-                        logger.info(f"✅ Сообщение отправлено в Telegram")
+                        logger.info(f"✅ Сообщение отправлено в основной бот")
                     else:
-                        logger.error(f"❌ Ошибка отправки в Telegram: {response.status}")
+                        logger.error(f"❌ Ошибка отправки в основной бот: {response.status}")
         
         except Exception as e:
-            logger.error(f"❌ Ошибка при отправке в Telegram: {e}", exc_info=True)
+            logger.error(f"❌ Ошибка при отправке в основной бот: {e}", exc_info=True)
+    
+    async def _send_analytics_message(self, message: str) -> None:
+        """Отправить аналитику в аналитический бот."""
+        
+        if not self.analytics_bot_token:
+            logger.debug("⚠️ ANALYTICS_BOT_TOKEN не установлен")
+            return
+        
+        try:
+            # Получить chat_id из конфигурации
+            chat_id = os.getenv("ANALYTICS_CHAT_ID", "")
+            if not chat_id:
+                logger.debug("⚠️ ANALYTICS_CHAT_ID не установлен")
+                return
+            
+            url = f"{self.telegram_api_url}/bot{self.analytics_bot_token}/sendMessage"
+            
+            async with aiohttp.ClientSession() as session:
+                async with session.post(
+                    url,
+                    json={
+                        "chat_id": chat_id,
+                        "text": message,
+                        "parse_mode": "HTML"
+                    }
+                ) as response:
+                    if response.status == 200:
+                        logger.debug(f"✅ Аналитика отправлена")
+                    else:
+                        logger.error(f"❌ Ошибка отправки аналитики: {response.status}")
+        
+        except Exception as e:
+            logger.error(f"❌ Ошибка при отправке аналитики: {e}", exc_info=True)
 
 
 # ============================================================================
@@ -321,9 +386,14 @@ async def lifespan(app: FastAPI):
     Config.validate()
     postback_service = PostbackService(
         bot_token=Config.BOT_TOKEN,
-        postback_secret=Config.POSTBACK_SECRET
+        postback_secret=Config.POSTBACK_SECRET,
+        analytics_bot_token=Config.ANALYTICS_BOT_TOKEN
     )
     logger.info("✅ Сервис постбеков инициализирован")
+    if Config.ANALYTICS_BOT_TOKEN:
+        logger.info("✅ Аналитический бот подключен")
+    else:
+        logger.warning("⚠️ Аналитический бот не подключен (ANALYTICS_BOT_TOKEN не установлен)")
     
     yield
     
