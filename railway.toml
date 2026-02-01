@@ -1,0 +1,19 @@
+# Railway.app конфигурация для FastAPI сервера постбеков
+
+[build]
+builder = "dockerfile"
+dockerfile = "./Dockerfile"
+
+[deploy]
+startCommand = "python main.py"
+restartPolicyMaxRetries = 5
+
+[env]
+PORT = "8000"
+HOST = "0.0.0.0"
+LOG_LEVEL = "INFO"
+
+# Переменные которые нужно установить в Railway Dashboard:
+# BOT_TOKEN - токен Telegram бота
+# TELEGRAM_CHAT_ID - ID чата для уведомлений
+# POSTBACK_SECRET - секретный ключ для верификации постбеков
